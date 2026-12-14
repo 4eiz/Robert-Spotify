@@ -41,6 +41,15 @@ try{
  await page.getByRole('button',{name:'Отмена',exact:true}).click();
  await page.locator('.family-card').first().click();
  await page.getByRole('heading',{name:'Аккаунт владельца'}).waitFor();
+ const familyUrl=page.url();
+ assert.match(new URL(familyUrl).pathname,/^\/family\/[1-9][0-9]*$/);
+ await page.reload();
+ await page.getByRole('heading',{name:'Аккаунт владельца'}).waitFor();
+ await page.goBack();
+ await page.getByRole('heading',{name:'Семьи.'}).waitFor();
+ await page.goForward();
+ await page.getByRole('heading',{name:'Аккаунт владельца'}).waitFor();
+ assert.equal(page.url(),familyUrl);
  assert.equal(await page.locator('#owner-password').count(),1);
  assert.equal(await page.getByRole('dialog').count(),0);
  await page.getByRole('button',{name:'Записать продление и расход'}).click();
@@ -85,6 +94,16 @@ try{
  await page.getByRole('button',{name:'Изменить курс USD'}).click();
  await page.getByRole('dialog').waitFor();
  await page.keyboard.press('Escape');
+ await page.route('**/api/overview/?currency=USD',route=>route.fulfill({
+   status:403,json:{detail:'Проверка отказа API'},
+ }));
+ const denied=page.waitForResponse(r=>r.status()===403&&r.url().includes('/api/overview/'));
+ await page.getByRole('combobox',{name:'Валюта отображения'}).selectOption('USD');
+ await denied;
+ await page.getByRole('heading',{name:'Настройки.'}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Добро пожаловать'}).count(),0);
+ await page.unroute('**/api/overview/?currency=USD');
+ await page.getByRole('combobox',{name:'Валюта отображения'}).selectOption('BYN');
  await page.setViewportSize({width:390,height:844});
  await page.getByRole('button',{name:'Меню',exact:true}).click();
  await page.locator('.nav-item').filter({hasText:'Обзор'}).click();

@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import logging
+import re
 import secrets
 import time
 from urllib.parse import urlencode
@@ -13,6 +15,39 @@ from django.shortcuts import redirect
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_POST
 from rest_framework.permissions import BasePermission
+
+logger = logging.getLogger(__name__)
+FLOW_TTL = 600
+LOGIN_PATHS = {'/', '/families', '/members', '/payments', '/vpn', '/finances', '/settings'}
+
+
+def login_path(value):
+    path = value.removesuffix('/') or '/'
+    if path in LOGIN_PATHS or re.fullmatch(r'/family/[1-9][0-9]{0,15}', path):
+        return path
+    return '/'
+
+
+def login_redirect(path='/', error=None):
+    if error:
+        logger.info('Telegram login rejected: %s', error)
+    query = '?' + urlencode({'auth_error': error}) if error else ''
+    return redirect(settings.FRONTEND_URL.rstrip('/') + path + query)
+
+
+def pending_flows(request):
+    flows = request.session.get('oidc_flows', {}).copy()
+    # Accept a callback started just before deploying the new version.
+    legacy = request.session.get('oidc')
+    if legacy:
+        flows[legacy['state']] = legacy
+    now = time.time()
+    return {state: flow for state, flow in flows.items() if now - flow['created_at'] <= FLOW_TTL}
+
+
+def save_flows(request, flows):
+    request.session.pop('oidc', None)
+    request.session['oidc_flows'] = flows
 
 class OwnerOnly(BasePermission):
     def has_permission(self, request, view):
@@ -49,20 +84,33 @@ def sign_out(request):
     logout(request)
     return JsonResponse({'ok': True})
 
+@require_POST
+@csrf_protect
 def auth_start(request):
     if not all([settings.TELEGRAM_CLIENT_ID, settings.TELEGRAM_CLIENT_SECRET, settings.OWNER_TELEGRAM_ID]):
         return JsonResponse({'detail': 'Заполните настройки Telegram в .env'}, status=503)
     state, verifier, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(48), secrets.token_urlsafe(32)
-    request.session['oidc'] = {'state': state, 'verifier': verifier, 'nonce': nonce, 'created_at': time.time()}
+    flows = dict(list(pending_flows(request).items())[-4:])
+    flows[state] = {'verifier': verifier, 'nonce': nonce, 'created_at': time.time(),
+                    'path': login_path(request.GET.get('next', '/'))}
+    save_flows(request, flows)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
-    return redirect('https://oauth.telegram.org/auth?' + urlencode({'client_id': settings.TELEGRAM_CLIENT_ID,
+    url = 'https://oauth.telegram.org/auth?' + urlencode({'client_id': settings.TELEGRAM_CLIENT_ID,
         'redirect_uri': settings.TELEGRAM_REDIRECT_URI, 'response_type': 'code', 'scope': 'openid profile',
-        'state': state, 'nonce': nonce, 'code_challenge': challenge, 'code_challenge_method': 'S256'}))
+        'state': state, 'nonce': nonce, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
+    return JsonResponse({'url': url})
 
 def auth_callback(request):
-    flow = request.session.pop('oidc', None)
-    if not flow or time.time()-flow.get('created_at', 0)>600 or not secrets.compare_digest(request.GET.get('state', ''), flow['state']) or not request.GET.get('code'):
-        return redirect(settings.FRONTEND_URL + '/?auth_error=state')
+    state = request.GET.get('state', '')
+    flows = pending_flows(request)
+    flow = flows.pop(state, None)
+    if flow is None:
+        return login_redirect(error='state')
+    if not request.GET.get('code'):
+        save_flows(request, flows)
+        return login_redirect(flow.get('path', '/'), 'cancelled')
+    path = flow.get('path', '/')
+    save_flows(request, flows)
     try:
         response = requests.post('https://oauth.telegram.org/token', timeout=20,
             auth=(settings.TELEGRAM_CLIENT_ID, settings.TELEGRAM_CLIENT_SECRET), data={
@@ -74,9 +122,15 @@ def auth_callback(request):
         claims = jwt.decode(token, key.key, algorithms=['RS256'], audience=settings.TELEGRAM_CLIENT_ID,
             issuer='https://oauth.telegram.org', options={'require': ['exp', 'iat', 'sub', 'iss', 'aud']})
         telegram_id = str(claims.get('id', ''))
-        if claims.get('nonce') != flow['nonce'] or telegram_id != settings.OWNER_TELEGRAM_ID:
-            return redirect(settings.FRONTEND_URL + '/?auth_error=access')
+        if claims.get('nonce') != flow['nonce']:
+            return login_redirect(path, 'nonce')
+        if telegram_id != settings.OWNER_TELEGRAM_ID:
+            return login_redirect(path, 'access')
         establish(request, telegram_id=telegram_id)
-    except (requests.RequestException, jwt.PyJWTError, KeyError, ValueError):
-        return redirect(settings.FRONTEND_URL + '/?auth_error=token')
-    return redirect(settings.FRONTEND_URL)
+    except requests.RequestException:
+        logger.warning('Telegram token exchange failed')
+        return login_redirect(path, 'token')
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        return login_redirect(path, 'token')
+    logger.info('Telegram login succeeded')
+    return login_redirect(path)

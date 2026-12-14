@@ -1,4 +1,5 @@
 import time
+from urllib.parse import parse_qs, urlsplit
 from datetime import date
 from unittest.mock import Mock, patch
 import jwt
@@ -69,16 +70,41 @@ class SignedTelegramTests(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-    def callback(self,claims=None,wrong_key=False,age=0):
-        session=self.client.session
-        session['oidc']={'state':'state-test','nonce':'nonce-test','verifier':'verifier-test','created_at':time.time()-age}
-        session.save()
-        payload={'sub':'oidc-subject-123','id':123,'iss':'https://oauth.telegram.org','aud':'456','iat':int(time.time()),'exp':int(time.time())+300,'nonce':'nonce-test'}|(claims or {})
+    def callback(self,claims=None,wrong_key=False,age=0,flow=None):
+        state, nonce = flow if flow else ('state-test', 'nonce-test')
+        if not flow:
+            session=self.client.session
+            session['oidc']={'state':state,'nonce':nonce,'verifier':'verifier-test','created_at':time.time()-age}
+            session.save()
+        payload={'sub':'oidc-subject-123','id':123,'iss':'https://oauth.telegram.org','aud':'456','iat':int(time.time()),'exp':int(time.time())+300,'nonce':nonce}|(claims or {})
         key=rsa.generate_private_key(public_exponent=65537,key_size=2048) if wrong_key else self.private
         token=jwt.encode(payload,key,algorithm='RS256')
         with patch('ledger.auth.requests.post',return_value=Mock(json=lambda:{'id_token':token})),patch('ledger.auth.jwt.PyJWKClient') as jwks:
             jwks.return_value.get_signing_key_from_jwt.return_value=Mock(key=self.private.public_key())
-            return self.client.get('/api/auth/callback/?code=test-code&state=state-test')
+            return self.client.get('/api/auth/callback/', {'code':'test-code', 'state':state})
+
+    def start_flow(self, path):
+        response = self.client.post('/api/auth/start/', query_params={'next': path})
+        self.assertEqual(response.status_code, 200)
+        query = parse_qs(urlsplit(response.json()['url']).query)
+        return query['state'][0], query['nonce'][0]
+
+    def test_new_attempt_and_unknown_callback_preserve_first_attempt(self):
+        first = self.start_flow('/family/1')
+        self.start_flow('/payments')
+        self.client.get('/api/auth/callback/', {'state':'unknown', 'code':'unused'})
+        self.assertEqual(urlsplit(self.callback(flow=first).url).path, '/family/1')
+        self.assertEqual(self.client.get('/api/families/').status_code, 200)
+
+    def test_untrusted_return_paths_fall_back_to_overview(self):
+        for path in ('//other.example', '/\\other.example', '/family/1?next=//other.example'):
+            with self.subTest(path=path):
+                self.assertEqual(urlsplit(self.callback(flow=self.start_flow(path)).url).path, '/')
+
+    def test_start_requires_post_and_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.get('/api/auth/start/').status_code, 405)
+        self.assertEqual(client.post('/api/auth/start/').status_code, 403)
     def test_signed_owner_allowed(self):
         self.assertNotIn('auth_error',self.callback().url)
         self.assertEqual(self.client.get('/api/families/').status_code,200)

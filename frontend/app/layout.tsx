@@ -1,3 +1,4 @@
+import Cabinet from './cabinet';
 import type { Metadata } from 'next';
 import { connection } from 'next/server';
 import '@fontsource/poppins/400.css';
@@ -11,5 +12,5 @@ import './refinements.css';
 export const metadata: Metadata = {title: 'Robert Spotify — семьи и подписки', description: 'Личный кабинет управления подписками', robots: {index: false, follow: false}};
 export default async function RootLayout({children}: Readonly<{children: React.ReactNode}>) {
   await connection();
-  return <html lang="ru" suppressHydrationWarning><body>{children}</body></html>;
+  return <html lang="ru" suppressHydrationWarning><body><Cabinet>{children}</Cabinet></body></html>;
 }
