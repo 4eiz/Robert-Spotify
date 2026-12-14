@@ -9,7 +9,7 @@ import {SpotifyIcon, Skeleton, OwnerPassword, addMonths, SelectControl} from './
 import {familyPath, pagePaths, resolveRoute, type Page} from './routes';
 
 type Session = {authenticated:boolean;local_dev:boolean;telegram_configured:boolean;csrfToken:string};
-type FormKind = 'family'|'member'|'resource'|'payment'|'renew-family'|'renew-resource'|'account'|'move'|'rate'|'paid-period';
+type FormKind = 'family'|'member'|'resource'|'payment'|'renew-family'|'renew-resource'|'account'|'rate'|'paid-period';
 type Modal = {kind:FormKind; item?:Family|Member|Resource|Account; family?:number};
 type Field = {name:string;label:string;type?:string;required?:boolean;options?:{value:string;label:string}[];hint?:string;min?:string;max?:string;step?:string;wide?:boolean};
 const nav: {id:Page;label:string;icon:typeof Users}[] = [{id:'overview',label:'Обзор',icon:LayoutDashboard},{id:'families',label:'Семьи',icon:Users},{id:'members',label:'Участники',icon:Music2},{id:'payments',label:'Платежи',icon:Wallet},{id:'vpn',label:'VPN и серверы',icon:ShieldCheck},{id:'finances',label:'Финансы',icon:ArrowRightLeft}];
@@ -159,7 +159,7 @@ function Dashboard({pathname,page,familyId}:{pathname:string;page:Page;familyId:
  </div><footer className="page-footer"><span>Robert Spotify <span className="footer-divider">/</span> Личное пространство</span><span><i className="dot green"/>Данные сохранены на твоём сервере</span></footer>
  </main></div>
  {toast&&<div className="toast" role="status"><CheckCircle2 size={18}/>{toast}</div>}
- {modal&&<Editor key={`${modal.kind}:${modal.item?.id??'new'}`} modal={modal} data={data} busy={busy} serverError={error} onClose={()=>setModal(null)} onSave={async(path,method,body)=>{const ok=await mutate(path,method,body);if(ok)setModal(null);return ok;}} onError={setError} onHistory={memberHistory} onReveal={reveal} onMove={m=>setModal({kind:'move',item:m})} onPaidPeriod={m=>setModal({kind:'paid-period',item:m})} onArchive={m=>{setModal(null);setConfirm({text:`Убрать ${m.name} из семьи? История и платежи сохранятся.`,path:`members/${m.id}/`,method:'DELETE'});}}/>}
+ {modal&&<Editor key={`${modal.kind}:${modal.item?.id??'new'}`} modal={modal} data={data} busy={busy} serverError={error} onClose={()=>setModal(null)} onSave={async(path,method,body)=>{const ok=await mutate(path,method,body);if(ok)setModal(null);return ok;}} onError={setError} onHistory={memberHistory} onReveal={reveal} onPaidPeriod={m=>setModal({kind:'paid-period',item:m})} onArchive={m=>{setModal(null);setConfirm({text:`Убрать ${m.name} из семьи? История и платежи сохранятся.`,path:`members/${m.id}/`,method:'DELETE'});}}/>}
  {confirm&&<Dialog title="Подтверди действие" onClose={()=>setConfirm(null)}><p>{confirm.text}</p><div className="dialog-actions"><button className="secondary" onClick={()=>setConfirm(null)}>Отмена</button><button className="primary" disabled={busy} onClick={async()=>{if(await mutate(confirm.path,confirm.method,confirm.body))setConfirm(null);}}>Подтвердить</button></div></Dialog>}
  {secret&&<Dialog title={secret.title} onClose={()=>setSecret(null)}><p className="muted">Пароль скроется через 30 секунд</p><div className="copy-field secret-value"><code>{secret.value}</code><button className="icon-button" aria-label="Копировать пароль" onClick={()=>copy(secret.value)}><Copy size={17}/></button></div></Dialog>}
  {history&&<Dialog title={'История · '+history.title} onClose={()=>setHistory(null)}>{history.rows.map((r,i)=><div className="history-row" key={i}><strong>{r.family__name}</strong><p>{r.email}</p><small>{date(r.started_on)} — {r.ended_on?date(r.ended_on):'сейчас'}</small></div>)}</Dialog>}
@@ -173,16 +173,13 @@ function Dialog({title,children,onClose,wide=false}:{title:string;children:React
  return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div ref={ref} role="dialog" aria-modal="true" aria-labelledby="dialog-title" className={'dialog '+(wide?'wide':'')}><div className="dialog-heading"><h2 id="dialog-title">{title}</h2><button className="icon-button" aria-label="Закрыть" onClick={onClose}><X size={20}/></button></div>{children}</div></div>;
 }
 
-function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,onReveal,onMove,onPaidPeriod,onArchive}:{modal:Modal;data:Data;busy:boolean;serverError:string;onClose:()=>void;onSave:(path:string,method:string,body:unknown)=>Promise<boolean>;onError:(s:string)=>void;onHistory:(m:Member)=>void;onReveal:(type:'members'|'resources',id:number,title:string)=>void;onMove:(m:Member)=>void;onPaidPeriod:(m:Member)=>void;onArchive:(m:Member)=>void}){
- const {kind,item}=modal,isEdit=!!item&&!['payment','renew-family','renew-resource','move','paid-period'].includes(kind);
+function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,onReveal,onPaidPeriod,onArchive}:{modal:Modal;data:Data;busy:boolean;serverError:string;onClose:()=>void;onSave:(path:string,method:string,body:unknown)=>Promise<boolean>;onError:(s:string)=>void;onHistory:(m:Member)=>void;onReveal:(type:'members'|'resources',id:number,title:string)=>void;onPaidPeriod:(m:Member)=>void;onArchive:(m:Member)=>void}){
+ const {kind,item}=modal,isEdit=!!item&&!['payment','renew-family','renew-resource','paid-period'].includes(kind);
  const familyOptions=data.families.filter(f=>!f.archived).map(f=>({value:String(f.id),label:`${f.name} · ${f.member_count}/6`}));
  const currencyOptions=['BYN','USD','RUB'].map(value=>({value,label:value}));
  const member=item&&'spotify_price' in item?item as Member:undefined;
- const destinations=kind==='move'
-   ? data.families.filter(f=>!f.archived&&f.id!==member?.family&&f.member_count<6)
-   : [];
  const renewal=kind.startsWith('renew');
- const titles:Record<FormKind,string>={family:isEdit?'Редактировать семью':'Новая семья',member:isEdit?'Карточка участника':'Новый участник',resource:isEdit?'Редактировать ресурс':'Новый ресурс VPN',payment:'Добавить оплату','renew-family':'Продление Spotify','renew-resource':'Продление ресурса',account:isEdit?'Редактировать счёт':'Новый счёт ЕРИП',move:'Перенести участника',rate:'Курс валюты','paid-period':'Учесть прежнюю оплату'};
+ const titles:Record<FormKind,string>={family:isEdit?'Редактировать семью':'Новая семья',member:isEdit?'Карточка участника':'Новый участник',resource:isEdit?'Редактировать ресурс':'Новый ресурс VPN',payment:'Добавить оплату','renew-family':'Продление Spotify','renew-resource':'Продление ресурса',account:isEdit?'Редактировать счёт':'Новый счёт ЕРИП',rate:'Курс валюты','paid-period':'Учесть прежнюю оплату'};
  const [values,setValues]=useState<Record<string,string|boolean|string[]>>(()=>{
    const initial:Record<string,string|boolean|string[]>={};if(isEdit&&item)Object.entries(item).forEach(([k,v])=>{if(Array.isArray(v))initial[k]=v.map(String);else initial[k]=v===null?'':typeof v==='number'?String(v):v;});
    if(kind==='family')Object.assign(initial,{started_on:initial.started_on||today(),paid_until:initial.paid_until||today(),currency:initial.currency||'USD',cost_months:initial.cost_months||'1'});
@@ -191,12 +188,10 @@ function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,on
    if(kind==='payment'){const m=member||data.members.find(m=>m.active&&!m.is_free&&(!modal.family||m.family===modal.family));Object.assign(initial,{member:String(m?.id||''),service:'spotify',months:'1',amount:m?.spotify_price||'0',paid_on:today()});}
    if(renewal&&item&&'cost' in item)Object.assign(initial,{amount:(Number(item.cost)/item.cost_months).toFixed(2),currency:item.currency,paid_on:today(),months:'1'});
    if(kind==='paid-period')Object.assign(initial,{service:'spotify',paid_until:member?.spotify_until||today(),note:''});
-   if(kind==='move')Object.assign(initial,{family:'',email:''});
    if(kind==='rate'){const currency=modal.family===1?'USD':'RUB';const rate=data.rates.find(r=>r.currency===currency);Object.assign(initial,{currency,byn_per_unit:rate?.byn_per_unit||''});}
    return initial;
  });
  const [formError,setFormError]=useState('');
- const cannotMove=kind==='move'&&(!member?.active||member.is_owner||!destinations.some(f=>String(f.id)===values.family));
  const selectedMember=data.members.find(m=>String(m.id)===values.member);
  const existingOwner=data.members.find(m=>m.active&&m.is_owner&&String(m.family)===String(values.family)&&m.id!==member?.id);
  function update(name:string,value:string|boolean|string[]){setValues(v=>{const next={...v,[name]:value};if(kind==='paid-period'&&name==='service')next.paid_until=(value==='vpn'?member?.vpn_until:member?.spotify_until)||today();if(kind==='payment'&&['member','service','months'].includes(name)){const m=data.members.find(m=>String(m.id)===String(next.member));if(m){if(!m.needs_vpn)next.service='spotify';next.amount=String(Number(next.service==='vpn'?m.vpn_price:m.spotify_price)*Number(next.months||1));}}if(kind==='member'&&name==='family'&&data.members.some(m=>m.active&&m.is_owner&&String(m.family)===String(value)&&m.id!==member?.id))next.is_owner=false;if(renewal&&name==='months'&&item&&'cost' in item)next.amount=(Number(item.cost)/item.cost_months*Number(value||1)).toFixed(2);return next;});}
@@ -207,7 +202,7 @@ function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,on
  {name:'cost_months',label:'За сколько месяцев эта стоимость',type:'number',min:'1',max:'120',required:true},{name:'invite_url',label:'Ссылка приглашения',type:'url'},
  {name:'address',label:'Адрес семьи',type:'textarea',wide:true},{name:'notes',label:'Заметки',type:'textarea',wide:true}
  ]:kind==='member'?[
- {name:'name',label:'Имя',required:true},...(!isEdit?[{name:'family',label:'Семья',type:'select',options:familyOptions,required:true}]:[]),
+ {name:'name',label:'Имя',required:true},{name:'family',label:'Семья',type:'select',options:member ? data.families.filter(f=>f.id===member.family||(!f.archived&&f.member_count<6)).map(f=>({value:String(f.id),label:f.name})) : familyOptions,required:true},
  {name:'email',label:'Почта Spotify',type:'email',required:true},{name:'password',label:isEdit?'Новый пароль (оставь пустым, чтобы сохранить)':'Пароль аккаунта',type:'password'},
  {name:'contact',label:'Контакт / Telegram'},{name:'joined_on',label:'Дата присоединения',type:'date',required:true},
  {name:'is_owner',label:'Владелец семьи',type:'checkbox'},{name:'is_free',label:'Бесплатное участие',type:'checkbox'},{name:'needs_vpn',label:'Нужен VPN',type:'checkbox'},
@@ -233,8 +228,6 @@ function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,on
  {name:'note',label:'Комментарий',type:'textarea',wide:true}
  ]:kind==='account'?[
  {name:'name',label:'Название счёта',required:true},{name:'number',label:'Номер / реквизиты ЕРИП',required:true},{name:'instructions',label:'Инструкция оплаты',type:'textarea',wide:true}
- ]:kind==='move'?[
- {name:'email',label:'Новая почта Spotify',type:'email',required:true}
  ]:[{name:'currency',label:'Валюта',type:'select',options:currencyOptions.filter(c=>c.value!=='BYN')},{name:'byn_per_unit',label:'BYN за 1 единицу валюты',type:'number',step:'0.00000001',min:'0.00000001',required:true}];
  async function submit(e:FormEvent){e.preventDefault();setFormError('');const body:Record<string,unknown>={};for(const f of fields){body[f.name]=f.type==='checkbox'?!!values[f.name]:values[f.name]??'';if(['family','member','account','months','cost_months'].includes(f.name))body[f.name]=body[f.name]===''?null:Number(body[f.name]);}
    if(isEdit&&body.password==='')delete body.password;
@@ -246,11 +239,6 @@ function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,on
    if(kind==='payment')path='payments/';
    if(kind==='paid-period')path=`members/${member!.id}/paid-period/`;
    if(renewal)path=(kind==='renew-family'?'families/':'resources/')+item!.id+'/renew/';
-   if(kind==='move'){
-     if(cannotMove)return;
-     path=`members/${item!.id}/move/`;
-     body.family=Number(values.family);
-   }
    if(kind==='rate'){const existing=data.rates.find(r=>r.currency===values.currency);path=existing?`rates/${existing.id}/`:'rates/';method=existing?'PATCH':'POST';}
    if(!await onSave(path,method,body))setFormError('Не удалось сохранить. Проверь данные — причина показана в уведомлении кабинета.');
  }
@@ -261,30 +249,14 @@ function Editor({modal,data,busy,serverError,onClose,onSave,onError,onHistory,on
  {renewal&&item&&'paid_until' in item&&<div className="notice renewal-preview"><CalendarDays size={17}/><span>Продление до <strong>{date(addMonths([item.paid_until,String(values.paid_on||today())].sort().at(-1)!,Math.max(1,Math.min(120,Number(values.months)||1))))}</strong> · {values.months||1} мес.</span></div>}
  {kind==='paid-period'&&<p className="notice">{member?.name} · текущий срок: {date(values.service==='vpn'?member?.vpn_until:member?.spotify_until)}. Укажи дату, до которой человек уже оплатил. Новое поступление денег не создаётся, доход в финансах не увеличивается. Дата вступления и срок семьи сохранятся.</p>}
  {kind==='member'&&!isEdit&&<p className="notice">Добавляешь давнего участника? Укажи настоящую дату присоединения и уже оплаченный срок. Прежние оплаты не попадут повторно в доход. Если предоплаты нет, оставь срок пустым.</p>}
- {kind==='move'&&<p className="notice">Оплаченные сроки сохранятся. Старая почта останется в истории, пароль будет очищен.</p>}
- {kind==='move'&&member?.is_owner&&<p className="notice">Перед переносом сними отметку «Владелец семьи» в карточке участника.</p>}
- {kind==='move'&&<fieldset className="family-checks move-families" disabled={busy||member?.is_owner}>
-   <legend>Новая семья</legend>
-   {destinations.length ? destinations.map(f=><label key={f.id}>
-     <input type="radio" name="destination" value={f.id}
-       checked={String(f.id)===values.family} onChange={()=>update('family',String(f.id))}/>
-     {f.name} · {f.member_count}/6
-   </label>) : <p className="muted">В других активных семьях нет свободных мест.</p>}
- </fieldset>}
- {kind==='member'&&isEdit&&member&&<div className="member-summary">
-   <span>Семья · {member.family_name}</span>
-   {member.active&&<button type="button" className="text-link" onClick={()=>onMove(member)}>
-     <ArrowRightLeft size={14}/>Перенести в другую семью
-   </button>}
- </div>}
  {member&&isEdit&&<div className="member-summary"><Status until={member.spotify_until} free={member.is_free}/><span>Spotify до {date(member.spotify_until)}</span><button type="button" className="text-link" onClick={()=>onHistory(member)}><History size={14}/>История</button></div>}
- <div className="form-grid">{fields.filter(f=>kind!=='member'||(!['spotify_price','spotify_until'].includes(f.name)||!values.is_free)&&(!['vpn_price','vpn_until'].includes(f.name)||values.needs_vpn&&!values.is_free)).map(f=><label className={(f.wide?'wide-field ':'')+(f.type==='checkbox'?'checkbox-field':'field')+(['spotify_price','vpn_price'].includes(f.name)?' field-reveal':'')} key={f.name}><span>{f.label}{f.required&&<i> *</i>}{f.name==='is_owner'&&existingOwner&&<small className="owner-constraint">Уже назначен: {existingOwner.name}</small>}</span>{f.type==='select'?<SelectControl name={f.name} required={f.required} value={String(values[f.name]??'')} onChange={e=>update(f.name,e.target.value)}>{!f.options?.length&&<option value="">Нет доступных вариантов</option>}{f.options?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</SelectControl>:f.type==='textarea'?<textarea name={f.name} required={f.required} value={String(values[f.name]??'')} onChange={e=>update(f.name,e.target.value)} rows={3}/>:f.type==='checkbox'?<input type="checkbox" name={f.name} disabled={f.name==='is_owner'&&!!existingOwner} checked={!!values[f.name]} onChange={e=>update(f.name,e.target.checked)}/>:<input name={f.name} type={f.type||'text'} required={f.required} min={f.min} max={f.max} step={f.step} value={String(values[f.name]??'')} autoComplete={f.type==='password'?'new-password':'off'} onChange={e=>update(f.name,e.target.value)}/>}</label>)}</div>
+ <div className="form-grid">{fields.filter(f=>kind!=='member'||(!['spotify_price','spotify_until'].includes(f.name)||!values.is_free)&&(!['vpn_price','vpn_until'].includes(f.name)||values.needs_vpn&&!values.is_free)).map(f=><label className={(f.wide?'wide-field ':'')+(f.type==='checkbox'?'checkbox-field':'field')+(['spotify_price','vpn_price'].includes(f.name)?' field-reveal':'')} key={f.name}><span>{f.label}{f.required&&<i> *</i>}{f.name==='is_owner'&&existingOwner&&<small className="owner-constraint">Уже назначен: {existingOwner.name}</small>}</span>{f.type==='select'?<SelectControl name={f.name} required={f.required} disabled={f.name==='family'&&!!member&&(!member.active||member.is_owner)} value={String(values[f.name]??'')} onChange={e=>update(f.name,e.target.value)}>{!f.options?.length&&<option value="">Нет доступных вариантов</option>}{f.options?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</SelectControl>:f.type==='textarea'?<textarea name={f.name} required={f.required} value={String(values[f.name]??'')} onChange={e=>update(f.name,e.target.value)} rows={3}/>:f.type==='checkbox'?<input type="checkbox" name={f.name} disabled={f.name==='is_owner'&&!!existingOwner} checked={!!values[f.name]} onChange={e=>update(f.name,e.target.checked)}/>:<input name={f.name} type={f.type||'text'} required={f.required} min={f.min} max={f.max} step={f.step} value={String(values[f.name]??'')} autoComplete={f.type==='password'?'new-password':'off'} onChange={e=>update(f.name,e.target.value)}/>}</label>)}</div>
  {kind==='resource'&&<fieldset className="family-checks"><legend>Семьи, использующие этот VPN</legend>{data.families.filter(f=>!f.archived).map(f=><label key={f.id}><input type="checkbox" checked={(values.families as string[]||[]).includes(String(f.id))} onChange={e=>update('families',e.target.checked?[...(values.families as string[]||[]),String(f.id)]:(values.families as string[]||[]).filter(x=>x!==String(f.id)))}/>{f.name}</label>)}</fieldset>}
  {preview&&<div className="notice payment-preview"><CalendarDays size={17}/>{preview}</div>}
  {kind==='member'&&isEdit&&!!member?.paid_period_adjustments?.length&&<details className="paid-period-history"><summary>Учтённые прежние оплаты · {member.paid_period_adjustments.length}</summary>{member.paid_period_adjustments.map(a=><div className="history-row" key={a.id}><strong>{a.service==='vpn'?'VPN':'Spotify'} · {date(a.previous_until)} → {date(a.paid_until)}</strong><p>{a.note}</p></div>)}</details>}
  {kind==='payment'&&<p className="panel-note">Сумма подставляется по тарифу участника. Её можно изменить. Оплата Spotify и VPN записывается отдельно.</p>}
  {(serverError||formError)&&<p className="form-error" role="alert">{serverError||formError}</p>}
- <div className="dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Отмена</button><button className="primary" disabled={busy||cannotMove}>{busy?'Сохраняем…':kind==='payment'?'Записать оплату':renewal?'Записать продление':'Сохранить'}</button></div>
+ <div className="dialog-actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Отмена</button><button className="primary" disabled={busy}>{busy?'Сохраняем…':kind==='payment'?'Записать оплату':renewal?'Записать продление':'Сохранить'}</button></div>
  {member&&isEdit&&<div className="member-extra"><button type="button" className="text-link" onClick={()=>onReveal('members',member.id,member.name)}><Eye size={14}/>Пароль</button>{member.active&&<>{!member.is_free&&<button type="button" className="text-link" onClick={()=>onPaidPeriod(member)}><CheckCircle2 size={14}/>Учесть прежнюю оплату</button>}<button type="button" className="danger-link" onClick={()=>onArchive(member)}><Trash2 size={14}/>Убрать из семьи</button></>}</div>}
  </form></Dialog>;
 }

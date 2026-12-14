@@ -101,15 +101,24 @@ class AccessTests(TestCase):
         self.assertEqual(response.status_code,302)
         self.assertIn('auth_error=state',response.url)
     @override_settings(DEBUG=True,LOCAL_DEV_LOGIN=True)
-    def test_move_requires_new_email_and_preserves_history(self):
+    def test_member_edit_can_move_without_changing_email_or_password(self):
         c=Client();c.post('/api/auth/local/')
         old=Family.objects.create(name='A',paid_until=date(2027,1,1));new=Family.objects.create(name='B',paid_until=date(2027,1,1))
         m=Member.objects.create(family=old,name='Test',email='old@example.com',spotify_until=date(2027,2,1))
+        m.set_password('existing password')
+        m.save(update_fields=['password_cipher'])
         MembershipHistory.objects.create(member=m,family=old,email=m.email,started_on=date(2026,1,1))
-        self.assertEqual(c.post(f'/api/members/{m.pk}/move/',{'family':new.pk,'email':m.email},content_type='application/json').status_code,400)
-        response=c.post(f'/api/members/{m.pk}/move/',{'family':new.pk,'email':'new@example.com'},content_type='application/json')
-        self.assertEqual(response.status_code,200)
-        m.refresh_from_db();self.assertEqual(m.spotify_until,date(2027,2,1));self.assertEqual(m.history.count(),2)
+        response=c.patch(f'/api/members/{m.pk}/',{'family':new.pk},content_type='application/json')
+        self.assertEqual(response.status_code,200,response.content)
+        m.refresh_from_db()
+        self.assertEqual((m.family_id,m.email,m.get_password(),m.spotify_until),
+                         (new.pk,'old@example.com','existing password',date(2027,2,1)))
+        self.assertIsNotNone(m.history.get(family=old).ended_on)
+        self.assertEqual(m.history.get(family=new,ended_on=None).email,'old@example.com')
+        response=c.post(f'/api/members/{m.pk}/move/',{'family':old.pk,'email':'new@example.com'},content_type='application/json')
+        self.assertEqual(response.status_code,200,response.content)
+        m.refresh_from_db()
+        self.assertEqual((m.family_id,m.email,m.get_password()),(old.pk,'new@example.com',''))
 
 class ReminderTests(TestCase):
     @override_settings(TELEGRAM_NOTIFICATION_TOKEN='fake',OWNER_TELEGRAM_ID='123')

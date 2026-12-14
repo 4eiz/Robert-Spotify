@@ -1,7 +1,7 @@
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
-from .models import Account, Family, Member, MembershipHistory, PaidPeriodAdjustment, Resource, Payment, Expense, ExchangeRate
+from .models import Account, Audit, Family, Member, MembershipHistory, PaidPeriodAdjustment, Resource, Payment, Expense, ExchangeRate
 
 class AccountSerializer(serializers.ModelSerializer):
     class Meta:
@@ -62,7 +62,10 @@ class MemberSerializer(serializers.ModelSerializer):
             if attrs.get('is_owner', getattr(self.instance, 'is_owner', False)) and others.filter(is_owner=True).exists():
                 raise serializers.ValidationError('У семьи уже есть владелец.')
         if self.instance and family.pk != self.instance.family_id:
-            raise serializers.ValidationError('Для переноса используйте отдельное действие с новой почтой.')
+            if not self.instance.active or not active:
+                raise serializers.ValidationError('Перенести можно только активного участника.')
+            if self.instance.is_owner or attrs.get('is_owner'):
+                raise serializers.ValidationError('Перед переносом снимите отметку владельца.')
         return attrs
     @transaction.atomic
     def create(self, validated_data):
@@ -83,15 +86,30 @@ class MemberSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         instance = Member.objects.select_for_update().get(pk=instance.pk)
         self.instance = instance
-        Family.objects.select_for_update().get(pk=instance.family_id)
+        destination_id = validated_data.get('family', instance.family).pk
+        moving = destination_id != instance.family_id
+        families = {family.pk: family for family in Family.objects.select_for_update()
+                    .filter(pk__in=[instance.family_id, destination_id]).order_by('pk')}
+        if moving:
+            if destination_id not in families:
+                raise serializers.ValidationError({'family': 'Семья не найдена.'})
+            validated_data['family'] = families[destination_id]
+        else:
+            instance.family = families[instance.family_id]
         self.validate(validated_data)
         password = validated_data.pop('password', None)
+        if moving and password is None and validated_data.get('email', instance.email).casefold() != instance.email.casefold():
+            password = ''
         obj = super().update(instance, validated_data)
         if password is not None:
             obj.set_password(password)
             obj.save(update_fields=['password_cipher'])
-        if not obj.active:
-            obj.history.filter(ended_on=None).update(ended_on=timezone.localdate())
+        if moving or not obj.active:
+            day = timezone.localdate()
+            obj.history.filter(ended_on=None).update(ended_on=day)
+            if moving:
+                MembershipHistory.objects.create(member=obj, family=obj.family, email=obj.email, started_on=day)
+                Audit.objects.create(event='Перенос участника', object_id=str(obj.pk))
         return obj
 
 class ResourceSerializer(serializers.ModelSerializer):

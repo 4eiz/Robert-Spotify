@@ -60,25 +60,19 @@ class MemberViewSet(VaultMixin, viewsets.ModelViewSet):
     def move(self, request, pk=None):
         class MoveSerializer(serializers.Serializer):
             family = serializers.PrimaryKeyRelatedField(queryset=Family.objects.filter(archived=False))
-            email = serializers.EmailField()
+            email = serializers.EmailField(required=False)
         serializer = MoveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        member = Member.objects.select_for_update().get(pk=pk)
-        family = Family.objects.select_for_update().get(pk=serializer.validated_data['family'].pk)
-        email = serializer.validated_data['email']
-        if not member.active or family.pk == member.family_id or email.lower() == member.email.lower():
-            raise ValidationError('Нужны активный участник, другая семья и новая почта.')
-        if member.is_owner:
-            raise ValidationError('Перед переносом снимите отметку владельца.')
-        if family.members.filter(active=True).count() >= 6:
-            raise ValidationError('В новой семье заняты все 6 мест.')
-        member.history.filter(ended_on=None).update(ended_on=timezone.localdate())
-        member.family, member.email = family, email
-        member.set_password('')
-        member.save()
-        MembershipHistory.objects.create(member=member, family=family, email=email, started_on=timezone.localdate())
-        Audit.objects.create(event='Перенос участника', object_id=str(member.pk))
-        return Response(MemberSerializer(member).data)
+        member = self.get_object()
+        if serializer.validated_data['family'].pk == member.family_id:
+            raise ValidationError('Выберите другую семью.')
+        fields = {'family': serializer.validated_data['family'].pk}
+        if 'email' in serializer.validated_data:
+            fields['email'] = serializer.validated_data['email']
+        update = MemberSerializer(member, data=fields, partial=True)
+        update.is_valid(raise_exception=True)
+        update.save()
+        return Response(update.data)
 
 class ResourceViewSet(VaultMixin, RenewMixin, viewsets.ModelViewSet):
     queryset = Resource.objects.order_by('id')
