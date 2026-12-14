@@ -19,6 +19,7 @@ from rest_framework.permissions import BasePermission
 logger = logging.getLogger(__name__)
 FLOW_TTL = 600
 LOGIN_PATHS = {'/', '/families', '/members', '/payments', '/vpn', '/finances', '/settings'}
+REQUIRED_TOKEN_CLAIMS = ('exp', 'iat', 'sub', 'iss', 'aud')
 
 
 def login_path(value):
@@ -111,6 +112,7 @@ def auth_callback(request):
         return login_redirect(flow.get('path', '/'), 'cancelled')
     path = flow.get('path', '/')
     save_flows(request, flows)
+    stage = 'exchange'
     try:
         response = requests.post('https://oauth.telegram.org/token', timeout=20,
             auth=(settings.TELEGRAM_CLIENT_ID, settings.TELEGRAM_CLIENT_SECRET), data={
@@ -118,19 +120,21 @@ def auth_callback(request):
                 'client_id': settings.TELEGRAM_CLIENT_ID, 'code_verifier': flow['verifier']})
         response.raise_for_status()
         token = response.json()['id_token']
-        key = jwt.PyJWKClient('https://oauth.telegram.org/.well-known/jwks.json').get_signing_key_from_jwt(token)
+        stage = 'signing_key'
+        key = jwt.PyJWKClient('https://oauth.telegram.org/.well-known/jwks.json', timeout=8).get_signing_key_from_jwt(token)
+        stage = 'validate'
         claims = jwt.decode(token, key.key, algorithms=['RS256'], audience=settings.TELEGRAM_CLIENT_ID,
-            issuer='https://oauth.telegram.org', options={'require': ['exp', 'iat', 'sub', 'iss', 'aud']})
+            issuer='https://oauth.telegram.org', options={'require': REQUIRED_TOKEN_CLAIMS})
         telegram_id = str(claims.get('id', ''))
         if claims.get('nonce') != flow['nonce']:
             return login_redirect(path, 'nonce')
         if telegram_id != settings.OWNER_TELEGRAM_ID:
             return login_redirect(path, 'access')
-        establish(request, telegram_id=telegram_id)
-    except requests.RequestException:
-        logger.warning('Telegram token exchange failed')
+    except (requests.RequestException, jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
+        missing_claim = getattr(exc, 'claim', None)
+        logger.warning('Telegram token rejected: stage=%s reason=%s missing_claim=%s',
+                       stage, type(exc).__name__, missing_claim if missing_claim in REQUIRED_TOKEN_CLAIMS else '-')
         return login_redirect(path, 'token')
-    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
-        return login_redirect(path, 'token')
+    establish(request, telegram_id=telegram_id)
     logger.info('Telegram login succeeded')
     return login_redirect(path)
