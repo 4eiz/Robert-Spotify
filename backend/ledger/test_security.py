@@ -1,4 +1,8 @@
 import time
+import gzip
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from datetime import date
 from unittest.mock import Mock, patch
@@ -70,7 +74,7 @@ class SignedTelegramTests(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-    def callback(self,claims=None,wrong_key=False,age=0,flow=None):
+    def callback(self,claims=None,wrong_key=False,age=0,flow=None,compressed=False):
         state, nonce = flow if flow else ('state-test', 'nonce-test')
         if not flow:
             session=self.client.session
@@ -78,10 +82,44 @@ class SignedTelegramTests(TestCase):
             session.save()
         payload={'sub':'oidc-subject-123','id':123,'iss':'https://oauth.telegram.org','aud':'456','iat':int(time.time()),'exp':int(time.time())+300,'nonce':nonce}|(claims or {})
         key=rsa.generate_private_key(public_exponent=65537,key_size=2048) if wrong_key else self.private
-        token=jwt.encode(payload,key,algorithm='RS256')
-        with patch('ledger.auth.requests.post',return_value=Mock(json=lambda:{'id_token':token})),patch('ledger.auth.jwt.PyJWKClient') as jwks:
-            jwks.return_value.get_signing_key_from_jwt.return_value=Mock(key=self.private.public_key())
-            return self.client.get('/api/auth/callback/', {'code':'test-code', 'state':state})
+        token=jwt.encode(payload,key,algorithm='RS256',headers={'kid':'telegram-test'})
+        jwk = jwt.algorithms.RSAAlgorithm.to_jwk(self.private.public_key(), as_dict=True)
+        jwk.update(kid='telegram-test', alg='RS256', use='sig')
+        jwks = {'keys':[jwk]}
+        with patch('ledger.auth.requests.post',return_value=Mock(json=lambda:{'id_token':token})):
+            if not compressed:
+                with patch('ledger.auth.requests.get',return_value=Mock(status_code=200,json=lambda:jwks)):
+                    return self.client.get('/api/auth/callback/', {'code':'test-code', 'state':state})
+            return self.callback_with_compressed_keys(state, jwks)
+
+    def callback_with_compressed_keys(self, state, jwks):
+        body = gzip.compress(json.dumps(jwks).encode())
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Encoding', 'gzip')
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                url = f'http://127.0.0.1:{server.server_port}/keys'
+                with patch('ledger.auth.TELEGRAM_JWKS_URL', url):
+                    return self.client.get('/api/auth/callback/', {'code':'test-code', 'state':state})
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_signed_owner_allowed_with_gzip_keys(self):
+        self.assertNotIn('auth_error', self.callback(compressed=True).url)
+        self.assertEqual(self.client.get('/api/families/').status_code, 200)
 
     def start_flow(self, path):
         response = self.client.post('/api/auth/start/', query_params={'next': path})

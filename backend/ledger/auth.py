@@ -20,6 +20,23 @@ logger = logging.getLogger(__name__)
 FLOW_TTL = 600
 LOGIN_PATHS = {'/', '/families', '/members', '/payments', '/vpn', '/finances', '/settings'}
 REQUIRED_TOKEN_CLAIMS = ('exp', 'iat', 'sub', 'iss', 'aud')
+TELEGRAM_JWKS_URL = 'https://oauth.telegram.org/.well-known/jwks.json'
+
+
+def telegram_signing_key(token):
+    header = jwt.get_unverified_header(token)
+    if header.get('alg') != 'RS256' or not isinstance(header.get('kid'), str) or not header['kid']:
+        raise jwt.InvalidTokenError('Unexpected Telegram signing header')
+    # Requests decodes gzip responses before parsing the JSON key set.
+    response = requests.get(TELEGRAM_JWKS_URL, timeout=8, allow_redirects=False)
+    response.raise_for_status()
+    if response.status_code != 200:
+        raise jwt.PyJWKClientError('Unexpected Telegram JWKS response')
+    keys = jwt.PyJWKSet.from_dict(response.json()).keys
+    for key in keys:
+        if key.key_id == header['kid'] and key.algorithm_name == 'RS256' and key.public_key_use in ('sig', None):
+            return key.key
+    raise jwt.PyJWKClientError('Telegram signing key not found')
 
 
 def login_path(value):
@@ -121,9 +138,9 @@ def auth_callback(request):
         response.raise_for_status()
         token = response.json()['id_token']
         stage = 'signing_key'
-        key = jwt.PyJWKClient('https://oauth.telegram.org/.well-known/jwks.json', timeout=8).get_signing_key_from_jwt(token)
+        key = telegram_signing_key(token)
         stage = 'validate'
-        claims = jwt.decode(token, key.key, algorithms=['RS256'], audience=settings.TELEGRAM_CLIENT_ID,
+        claims = jwt.decode(token, key, algorithms=['RS256'], audience=settings.TELEGRAM_CLIENT_ID,
             issuer='https://oauth.telegram.org', options={'require': REQUIRED_TOKEN_CLAIMS})
         telegram_id = str(claims.get('id', ''))
         if claims.get('nonce') != flow['nonce']:
