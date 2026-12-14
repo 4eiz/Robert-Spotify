@@ -86,3 +86,6 @@ tbody tr:hover{background:transparent}
 @media(max-width:760px){.refresh-progress{left:0}.skeleton-sidebar{display:none}.skeleton-topbar{margin-left:0;height:62px}.skeleton-content{margin-left:0;padding:28px 19px}.skeleton-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.sk-panel{padding:18px}.skeleton-columns{grid-template-columns:1fr}.brand-name{font-size:18px}.stat-label{font-size:11px}.stat>small{font-size:10px}.stat-number span{font-size:10px}.alert-row small{font-size:10px}.due{font-size:10px}.page-footer{font-size:9px}.eyebrow{font-size:9px}.section-heading p{font-size:10px}.family-card>.muted{font-size:11px}.family-card .badge{font-size:10px}.tabs button{font-size:11px}.read-label{font-size:11px}.detail-list>div{font-size:11px}.owner-password input{font-size:16px}}
 @media(max-width:760px){.family-return{margin-bottom:20px}.family-return .back-link{min-height:44px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.skeleton:after{display:none}}
+.move-families{display:grid;gap:4px;margin:0 0 16px}
+.move-families label{gap:10px;margin:0;padding:8px 0;font-size:inherit;cursor:pointer}
+.move-families input[type=radio]{accent-color:var(--accent);width:17px;height:17px;flex-shrink:0;margin:0;padding:0}
